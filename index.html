@@ -1,4 +1,4 @@
-     <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -524,6 +524,22 @@
             <p id="db-status-label" class="cloud-status"></p>
         </div>
         <div class="database-panel">
+            <h3 class="db-title">Ventas</h3>
+            <div class="config-group">
+                <label for="sales-month">Periodo</label>
+                <select id="sales-month" class="config-input"></select>
+            </div>
+            <div class="summary-row">
+                <div class="summary-box"><span class="summary-num" id="sales-sold">$0.00</span><span class="summary-label">Vendido</span></div>
+                <div class="summary-box"><span class="summary-num" id="sales-collected">$0.00</span><span class="summary-label">Cobrado</span></div>
+                <div class="summary-box"><span class="summary-num" id="sales-owed">$0.00</span><span class="summary-label">Por cobrar</span></div>
+            </div>
+            <p class="help-text"><b>Vendido:</b> apartados ya entregados en el periodo. <b>Cobrado:</b> abonos recibidos en el periodo. <b>Por cobrar:</b> saldo pendiente de apartados activos (hoy).</p>
+            <h4 class="history-list-title" id="sales-count">Entregados</h4>
+            <div id="sales-list"></div>
+            <button class="btn-panel secondary" id="btn-sales-csv">Descargar ventas (Excel / CSV)</button>
+        </div>
+        <div class="database-panel">
             <h3 class="db-title">Respaldo</h3>
             <p class="help-text">Descarga una copia de todos tus registros de vez en cuando. Si algo falla en el servidor o se borra por error, puedes restaurarla.</p>
             <button class="btn-panel secondary" id="btn-export">Descargar respaldo</button>
@@ -820,6 +836,7 @@
             document.querySelectorAll('.tab-item').forEach(t => t.classList.toggle('active-tab', t.dataset.view === viewId));
             $(viewId).classList.add('active-view');
             if (viewId === 'view-search-database') renderList();
+            if (viewId === 'view-cloud-settings') renderSales();
             window.scrollTo(0, 0);
         }
 
@@ -1403,6 +1420,90 @@
         }
 
         /* =========================================================
+           Ventas
+        ========================================================= */
+        function monthOf(iso) { return (iso || '').slice(0, 7); }
+        function monthLabel(ym) {
+            const m = /^(\d{4})-(\d{2})$/.exec(ym);
+            if (!m) return 'Sin fecha';
+            const n = MONTHS[+m[2] - 1];
+            return n.charAt(0).toUpperCase() + n.slice(1) + ' ' + m[1];
+        }
+        function deliveredISO(r) {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(r.deliveredDate || '')) return r.deliveredDate;
+            // Entregas anteriores a esta versión no guardaron fecha: se usa la del último abono
+            const last = r.payments.map(p => p.date).filter(Boolean).sort().pop();
+            return last || parseDateText(r.issueDate) || '';
+        }
+        function moneyShort(n) { return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+        function computeSales() {
+            const per = $('sales-month').value;
+            const inP = iso => !per || monthOf(iso) === per;
+            const sold = [];
+            let soldTotal = 0, collected = 0, owed = 0;
+            Object.keys(db).forEach(k => {
+                const r = db[k];
+                if (r.status === 'delivered') {
+                    const d = deliveredISO(r);
+                    if (inP(d)) {
+                        const t = cleanNumber(r.totalCost);
+                        sold.push({ date: d, name: displayName(k), item: r.itemName || '', total: t });
+                        soldTotal += t;
+                    }
+                } else {
+                    owed += Math.max(0, balanceOf(r));
+                }
+                r.payments.forEach(p => { if (inP(p.date)) collected += p.amount; });
+            });
+            sold.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+            return { sold: sold, soldTotal: round2(soldTotal), collected: round2(collected), owed: round2(owed) };
+        }
+
+        function renderSales() {
+            const sel = $('sales-month');
+            const prev = sel.options.length ? sel.value : todayISO().slice(0, 7);
+            const months = new Set([todayISO().slice(0, 7)]);
+            Object.keys(db).forEach(k => {
+                const r = db[k];
+                if (r.status === 'delivered') months.add(monthOf(deliveredISO(r)));
+                r.payments.forEach(p => months.add(monthOf(p.date)));
+            });
+            const list = Array.from(months).filter(Boolean).sort().reverse();
+            sel.innerHTML = '<option value="">Todo el historial</option>' + list.map(m => '<option value="' + m + '">' + monthLabel(m) + '</option>').join('');
+            sel.value = (prev === '' || list.indexOf(prev) >= 0) ? prev : todayISO().slice(0, 7);
+
+            const s = computeSales();
+            $('sales-sold').textContent = moneyShort(s.soldTotal);
+            $('sales-collected').textContent = moneyShort(s.collected);
+            $('sales-owed').textContent = moneyShort(s.owed);
+            $('sales-count').textContent = s.sold.length + ' entregado' + (s.sold.length === 1 ? '' : 's');
+            $('sales-list').innerHTML = s.sold.length
+                ? s.sold.map(x => '<div class="pay-row"><span class="pay-main">' + esc(shortDate(x.date) || '—') + ' · ' + esc(x.name) + ' · ' + esc(x.item) + '</span><span class="pay-amt">' + moneyShort(x.total) + '</span></div>').join('')
+                : '<p class="help-text" style="text-align:center;padding:10px">No hay entregas en este periodo.</p>';
+        }
+
+        function exportSalesCSV() {
+            const s = computeSales();
+            const per = $('sales-month').value;
+            const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+            const rows = [['Fecha de entrega', 'Cliente', 'Artículo', 'Total vendido (MXN)'].map(q).join(',')];
+            s.sold.forEach(x => rows.push([q(x.date), q(x.name), q(x.item), x.total.toFixed(2)].join(',')));
+            rows.push('');
+            rows.push([q('TOTAL VENDIDO'), '', '', s.soldTotal.toFixed(2)].join(','));
+            rows.push([q('COBRADO EN EL PERIODO'), '', '', s.collected.toFixed(2)].join(','));
+            rows.push([q('POR COBRAR (HOY)'), '', '', s.owed.toFixed(2)].join(','));
+            const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'amcn-ventas-' + (per || 'todo') + '.csv';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+        }
+
+        /* =========================================================
            Respaldo
         ========================================================= */
         function exportBackup() {
@@ -1487,6 +1588,8 @@
         });
         $('btn-sync-now').addEventListener('click', () => { if (!driveUrl) toast('Primero pega el enlace del servidor'); syncNow(); });
         $('sync-pill').addEventListener('click', () => { syncNow(); });
+        $('sales-month').addEventListener('change', renderSales);
+        $('btn-sales-csv').addEventListener('click', exportSalesCSV);
         $('btn-export').addEventListener('click', exportBackup);
         $('btn-import').addEventListener('click', () => $('import-file').click());
         $('import-file').addEventListener('change', e => {
