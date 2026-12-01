@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+     <!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -287,7 +287,8 @@
         .pay-row { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
         .pay-main { flex: 1; color: #b0b0b0; }
         .pay-amt { color: #e5cb87; font-weight: 600; }
-        .pay-del { background: transparent; border: 1px solid #444; color: #888; border-radius: 4px; width: 26px; height: 26px; cursor: pointer; font-size: 12px; }
+        .pay-del, .pay-edit { background: transparent; border: 1px solid #444; color: #888; border-radius: 4px; width: 26px; height: 26px; cursor: pointer; font-size: 12px; }
+        .pay-edit { color: #e5cb87; border-color: rgba(229,203,135,0.4); }
 
         .output-capture-block { width: 100%; border-top: 1px solid rgba(229, 203, 135, 0.15); margin-top: 25px; padding-top: 20px; }
         .terms-box { margin: 15px 0; }
@@ -349,7 +350,7 @@
             #receipt, #receipt * { visibility: visible; }
             #receipt { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none; border: none; background: #fff !important; }
             #receipt * { color: #000 !important; background: transparent !important; border-color: #999 !important; -webkit-text-fill-color: #000; }
-            .pay-del, .date-overlay { display: none !important; }
+            .pay-del, .pay-edit, .date-overlay { display: none !important; }
         }
     </style>
 </head>
@@ -901,7 +902,8 @@
                 if (p.note) parts.push(esc(p.note));
                 return '<div class="pay-row"><span class="pay-main">' + parts.join(' · ') + '</span>' +
                     '<span class="pay-amt">' + formatMXN(p.amount) + '</span>' +
-                    (canEdit ? '<button class="pay-del" data-id="' + esc(p.id) + '" data-html2canvas-ignore="true" aria-label="Quitar abono">✕</button>' : '') +
+                    (canEdit ? '<button class="pay-edit" data-id="' + esc(p.id) + '" data-html2canvas-ignore="true" aria-label="Editar abono">✎</button>' +
+                        '<button class="pay-del" data-id="' + esc(p.id) + '" data-html2canvas-ignore="true" aria-label="Quitar abono">✕</button>' : '') +
                     '</div>';
             }).join('');
         }
@@ -1114,6 +1116,50 @@
             toast(balanceOf(db[key]) <= 0 ? '¡Liquidado! Ya puedes marcarlo como entregado' : 'Abono registrado');
         }
 
+        function editPayment(id) {
+            const key = currentKey, r = currentRecord();
+            if (!r) return;
+            const p = r.payments.find(x => x.id === id);
+            if (!p) return;
+            const methods = ['Efectivo', 'Transferencia'];
+            if (p.method && methods.indexOf(p.method) < 0) methods.push(p.method);
+            const options = ['<option value="">(sin método)</option>'].concat(methods.map(m =>
+                '<option value="' + esc(m) + '"' + (m === p.method ? ' selected' : '') + '>' + esc(m) + '</option>')).join('');
+            openModal('Editar abono · ' + displayName(key),
+                '<div class="modal-field"><label for="edit-amount">Monto</label>' +
+                '<input id="edit-amount" class="config-input" inputmode="decimal" value="' + esc(String(p.amount)) + '" autocomplete="off"></div>' +
+                '<div class="modal-field" style="margin-top:10px"><label for="edit-note">Nota (ej: Saldo anterior, Anticipo)</label>' +
+                '<input id="edit-note" class="config-input" value="' + esc(p.note || '') + '" autocomplete="off"></div>' +
+                '<div class="modal-field" style="margin-top:10px"><label for="edit-method">Método</label>' +
+                '<select id="edit-method" class="config-input">' + options + '</select></div>' +
+                '<div class="modal-field" style="margin-top:10px"><label for="edit-date">Fecha</label>' +
+                '<input id="edit-date" type="date" class="config-input" value="' + esc(/^\d{4}-\d{2}-\d{2}$/.test(p.date || '') ? p.date : '') + '"></div>' +
+                '<div class="modal-error" id="edit-error"></div>',
+                'Guardar',
+                function () {
+                    const rec = db[key];
+                    const pay = rec && rec.payments.find(x => x.id === id);
+                    const err = $('edit-error');
+                    if (!pay) { toast('Este abono ya no existe'); return true; }
+                    const amount = round2(cleanNumber($('edit-amount').value));
+                    if (amount <= 0) { err.textContent = 'Escribe un monto válido.'; return false; }
+                    const others = round2(paidOf(rec) - pay.amount);
+                    const cost = cleanNumber(rec.totalCost);
+                    if (others + amount > cost) {
+                        err.textContent = 'Con este monto lo abonado (' + formatMXN(others + amount) + ') superaría el costo total (' + formatMXN(cost) + ').';
+                        return false;
+                    }
+                    pay.amount = amount;
+                    pay.note = $('edit-note').value.trim();
+                    pay.method = $('edit-method').value;
+                    pay.date = $('edit-date').value;
+                    touch(key);
+                    openRecord(key);
+                    toast('Abono actualizado');
+                    return true;
+                });
+        }
+
         function removePayment(id) {
             const r = currentRecord();
             if (!r) return;
@@ -1275,7 +1321,9 @@
                     const btn = $('btn-share');
                     btn.style.display = canShare ? 'block' : 'none';
                     const text = buildWhatsAppMessage(db[currentKey]);
-                    const doShare = () => navigator.share({ files: [file], text: text, title: 'Recibo AMCN Store' });
+                    const shareData = { files: [file], title: 'Recibo AMCN Store' };
+                    if (text) shareData.text = text;
+                    const doShare = () => navigator.share(shareData);
                     btn.onclick = () => { doShare().catch(() => {}); };
                     if (autoShare) {
                         if (canShare) doShare().catch(e => { if (e && e.name !== 'AbortError') toast('Toca "Compartir por WhatsApp" para elegir el chat'); });
@@ -1303,8 +1351,22 @@
         // Redes que se mencionan al final del mensaje de WhatsApp (aquí puedes agregar el enlace de tu página)
         const SOCIAL_LINES = ['https://www.facebook.com/share/1867Lq17YC/'];
 
-        function buildWhatsAppMessage() {
-            const lines = ['¡Gracias por tu preferencia! Síguenos en nuestras redes sociales para enterarte de más novedades:'];
+        // Mensaje distinto según el estado: apartado con saldo pendiente vs. ya liquidado/entregado
+        function buildWhatsAppMessage(rec) {
+            rec = rec || currentRecord();
+            if (!rec) return '';
+            const st = statusOf(rec);
+            if (st === 'settled' || st === 'delivered') {
+                const lines = ['Muchas gracias por tu preferencia, es un gusto atenderte 😊 Te compartimos tu comprobante con el detalle de tu pago liquidado.',
+                    '',
+                    'Será un placer que nos sigas en nuestras redes sociales:'];
+                SOCIAL_LINES.forEach(l => lines.push(l));
+                return lines.join('\n');
+            }
+            // Apartado con saldo pendiente
+            const lines = ['Muchas gracias por tu abono, es un gusto atenderte 😊 Te compartimos tu Nota de Apartado con el detalle de tu pago, saldo restante y fecha límite.',
+                '',
+                'Será un placer que nos sigas en nuestras redes sociales:'];
             SOCIAL_LINES.forEach(l => lines.push(l));
             return lines.join('\n');
         }
@@ -1316,7 +1378,7 @@
             const msg = buildWhatsAppMessage(r);
             // Se copia el mensaje por si WhatsApp no lo adjunta junto con la foto
             try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
+                if (msg && navigator.clipboard && navigator.clipboard.writeText) {
                     navigator.clipboard.writeText(msg).then(() => toast('Mensaje copiado. Si no aparece junto a la foto, pégalo en el chat.'), () => {});
                 }
             } catch (e) {}
@@ -1335,7 +1397,8 @@
             // Guarda el número para no volver a escribirlo
             if ((r.phone || '') !== phoneInput.value.trim()) { r.phone = phoneInput.value.trim(); touch(currentKey); }
 
-            const url = 'https://wa.me/' + phone + '?text=' + encodeURIComponent(buildWhatsAppMessage(db[currentKey]));
+            const text = buildWhatsAppMessage(db[currentKey]);
+            const url = 'https://wa.me/' + phone + (text ? '?text=' + encodeURIComponent(text) : '');
             if (!window.open(url, '_blank')) window.location.href = url;
         }
 
@@ -1398,6 +1461,8 @@
         $('btn-whatsapp').addEventListener('click', sendWhatsAppPhoto);
         $('btn-whatsapp-text').addEventListener('click', sendWhatsAppText);
         $('payments-list').addEventListener('click', e => {
+            const ed = e.target.closest('.pay-edit');
+            if (ed) { editPayment(ed.dataset.id); return; }
             const b = e.target.closest('.pay-del');
             if (b) removePayment(b.dataset.id);
         });
