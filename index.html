@@ -146,6 +146,14 @@
             color: #111111;
         }
         .btn-panel.secondary { background: transparent; border: 1px solid var(--gold-primary); color: var(--gold-primary); }
+        .subtabs { display: flex; gap: 6px; background: #151515; border: 1px solid var(--border-gold); border-radius: 8px; padding: 4px; }
+        .subtab {
+            flex: 1; background: transparent; border: none; color: #8c8c8c;
+            font-family: 'Montserrat', sans-serif; font-size: 11px; font-weight: 600;
+            letter-spacing: 0.5px; text-transform: uppercase; padding: 11px 6px;
+            border-radius: 6px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+        }
+        .subtab.active { background: var(--gold-primary); color: #111; }
         .cloud-status { font-size: 11px; color: #8c8c8c; margin: 0; text-align: center; line-height: 1.5; }
         .help-text { font-size: 11px; color: #777; margin: 0; line-height: 1.5; }
 
@@ -512,7 +520,12 @@
     </div>
 
     <div id="view-cloud-settings" class="view-section">
-        <div class="database-panel">
+        <div class="subtabs" id="subtabs">
+            <button class="subtab active" data-panel="panel-sales">Ventas</button>
+            <button class="subtab" data-panel="panel-server">Base de datos</button>
+            <button class="subtab" data-panel="panel-backup">Respaldo</button>
+        </div>
+        <div class="database-panel" id="panel-server" style="display:none">
             <h3 class="db-title">Servidor de Almacenamiento</h3>
             <div class="config-group">
                 <label for="cfg-drive-url">Enlace del Servidor Privado (Google Drive API)</label>
@@ -523,7 +536,7 @@
             <button class="btn-panel secondary" id="btn-sync-now">Sincronizar ahora</button>
             <p id="db-status-label" class="cloud-status"></p>
         </div>
-        <div class="database-panel">
+        <div class="database-panel" id="panel-sales">
             <h3 class="db-title">Ventas</h3>
             <div class="config-group">
                 <label for="sales-month">Periodo</label>
@@ -534,12 +547,16 @@
                 <div class="summary-box"><span class="summary-num" id="sales-collected">$0.00</span><span class="summary-label">Cobrado</span></div>
                 <div class="summary-box"><span class="summary-num" id="sales-owed">$0.00</span><span class="summary-label">Por cobrar</span></div>
             </div>
+            <div class="summary-box" style="flex-direction:row;justify-content:space-between;align-items:center;padding:12px 14px">
+                <span class="summary-label" style="font-size:10px">Total general<br>(vendido + por cobrar)</span>
+                <span class="summary-num" id="sales-total" style="font-size:18px">$0.00</span>
+            </div>
             <p class="help-text"><b>Vendido:</b> apartados ya entregados en el periodo. <b>Cobrado:</b> abonos recibidos en el periodo. <b>Por cobrar:</b> saldo pendiente de apartados activos (hoy).</p>
             <h4 class="history-list-title" id="sales-count">Entregados</h4>
             <div id="sales-list"></div>
             <button class="btn-panel secondary" id="btn-sales-csv">Descargar ventas (Excel / CSV)</button>
         </div>
-        <div class="database-panel">
+        <div class="database-panel" id="panel-backup" style="display:none">
             <h3 class="db-title">Respaldo</h3>
             <p class="help-text">Descarga una copia de todos tus registros de vez en cuando. Si algo falla en el servidor o se borra por error, puedes restaurarla.</p>
             <button class="btn-panel secondary" id="btn-export">Descargar respaldo</button>
@@ -559,7 +576,7 @@
         </button>
         <button class="tab-item" data-view="view-cloud-settings">
             <svg class="tab-icon" viewBox="0 0 24 24"><path d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></svg>
-            Nube / Base Datos
+            Administración
         </button>
     </nav>
 
@@ -1477,9 +1494,11 @@
             $('sales-sold').textContent = moneyShort(s.soldTotal);
             $('sales-collected').textContent = moneyShort(s.collected);
             $('sales-owed').textContent = moneyShort(s.owed);
+            $('sales-total').textContent = moneyShort(round2(s.soldTotal + s.owed));
             $('sales-count').textContent = s.sold.length + ' entregado' + (s.sold.length === 1 ? '' : 's');
             $('sales-list').innerHTML = s.sold.length
-                ? s.sold.map(x => '<div class="pay-row"><span class="pay-main">' + esc(shortDate(x.date) || '—') + ' · ' + esc(x.name) + ' · ' + esc(x.item) + '</span><span class="pay-amt">' + moneyShort(x.total) + '</span></div>').join('')
+                ? s.sold.map(x => '<div class="pay-row"><span class="pay-main">' + esc(shortDate(x.date) || '—') + ' · ' + esc(x.name) + ' · ' + esc(x.item) + '</span><span class="pay-amt">' + moneyShort(x.total) + '</span></div>').join('') +
+                  '<div class="pay-row" style="border-bottom:none"><span class="pay-main"><b>Total vendido</b></span><span class="pay-amt">' + moneyShort(s.soldTotal) + '</span></div>'
                 : '<p class="help-text" style="text-align:center;padding:10px">No hay entregas en este periodo.</p>';
         }
 
@@ -1493,6 +1512,7 @@
             rows.push([q('TOTAL VENDIDO'), '', '', s.soldTotal.toFixed(2)].join(','));
             rows.push([q('COBRADO EN EL PERIODO'), '', '', s.collected.toFixed(2)].join(','));
             rows.push([q('POR COBRAR (HOY)'), '', '', s.owed.toFixed(2)].join(','));
+            rows.push([q('TOTAL GENERAL (VENDIDO + POR COBRAR)'), '', '', round2(s.soldTotal + s.owed).toFixed(2)].join(','));
             const blob = new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
@@ -1588,6 +1608,13 @@
         });
         $('btn-sync-now').addEventListener('click', () => { if (!driveUrl) toast('Primero pega el enlace del servidor'); syncNow(); });
         $('sync-pill').addEventListener('click', () => { syncNow(); });
+        $('subtabs').addEventListener('click', e => {
+            const b = e.target.closest('.subtab');
+            if (!b) return;
+            document.querySelectorAll('.subtab').forEach(x => x.classList.toggle('active', x === b));
+            ['panel-sales', 'panel-server', 'panel-backup'].forEach(id => { $(id).style.display = id === b.dataset.panel ? 'flex' : 'none'; });
+            if (b.dataset.panel === 'panel-sales') renderSales();
+        });
         $('sales-month').addEventListener('change', renderSales);
         $('btn-sales-csv').addEventListener('click', exportSalesCSV);
         $('btn-export').addEventListener('click', exportBackup);
