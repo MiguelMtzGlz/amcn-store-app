@@ -555,6 +555,8 @@
             <p class="help-text"><b>Vendido:</b> apartados ya entregados en el periodo. <b>Cobrado:</b> abonos recibidos en el periodo. <b>Por cobrar:</b> saldo pendiente de apartados activos (hoy).</p>
             <h4 class="history-list-title" id="sales-count">Entregados</h4>
             <div id="sales-list"></div>
+            <h4 class="history-list-title" id="sales-pays-title">Abonos recibidos</h4>
+            <div id="sales-pays-list"></div>
             <button class="btn-panel secondary" id="btn-sales-csv">Descargar ventas (Excel / CSV)</button>
         </div>
         <div class="database-panel" id="panel-backup" style="display:none">
@@ -1475,7 +1477,7 @@
         function computeSales() {
             const per = $('sales-month').value;
             const inP = iso => !per || monthOf(iso) === per;
-            const sold = [];
+            const sold = [], pays = [];
             let soldTotal = 0, collected = 0, owed = 0, activePaid = 0;
             Object.keys(db).forEach(k => {
                 const r = db[k];
@@ -1490,10 +1492,16 @@
                     owed += Math.max(0, balanceOf(r));
                     activePaid += paidOf(r);
                 }
-                r.payments.forEach(p => { if (inP(p.date)) collected += p.amount; });
+                r.payments.forEach(p => {
+                    if (inP(p.date)) {
+                        collected += p.amount;
+                        pays.push({ date: p.date || '', name: displayName(k), item: r.itemName || '', method: p.method || '', note: p.note || '', amount: p.amount });
+                    }
+                });
             });
+            pays.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
             sold.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-            return { sold: sold, soldTotal: round2(soldTotal), collected: round2(collected), owed: round2(owed), activePaid: round2(activePaid),
+            return { pays: pays, sold: sold, soldTotal: round2(soldTotal), collected: round2(collected), owed: round2(owed), activePaid: round2(activePaid),
                 grand: round2(soldTotal + activePaid + owed) };
         }
 
@@ -1514,6 +1522,7 @@
             $('sales-sold').textContent = moneyShort(s.soldTotal);
             $('sales-collected').textContent = moneyShort(s.collected);
             $('sales-owed').textContent = moneyShort(s.owed);
+            renderPaysBreakdown(s);
             $('sales-total').textContent = moneyShort(s.grand);
             $('sales-total-detail').textContent = 'Vendido ' + moneyShort(s.soldTotal) + ' + abonado en apartados activos ' + moneyShort(s.activePaid) + ' + por cobrar ' + moneyShort(s.owed);
             $('sales-count').textContent = s.sold.length + ' entregado' + (s.sold.length === 1 ? '' : 's');
@@ -1523,12 +1532,40 @@
                 : '<p class="help-text" style="text-align:center;padding:10px">No hay entregas en este periodo.</p>';
         }
 
+        function renderPaysBreakdown(s) {
+            $('sales-pays-title').textContent = s.pays.length + ' abono' + (s.pays.length === 1 ? '' : 's') + ' recibido' + (s.pays.length === 1 ? '' : 's');
+            if (!s.pays.length) {
+                $('sales-pays-list').innerHTML = '<p class="help-text" style="text-align:center;padding:10px">No hay abonos en este periodo.</p>';
+                return;
+            }
+            const rows = s.pays.map(p => {
+                const detail = [esc(shortDate(p.date) || 'Sin fecha'), esc(p.name)];
+                if (p.item) detail.push(esc(p.item));
+                const tags = [p.method || 'Sin método'];
+                if (p.note) tags.push(p.note);
+                return '<div class="pay-row"><span class="pay-main">' + detail.join(' · ') +
+                    '<br><span style="font-size:10px;color:#777">' + esc(tags.join(' · ')) + '</span></span>' +
+                    '<span class="pay-amt">' + moneyShort(p.amount) + '</span></div>';
+            }).join('');
+            // Subtotales por método de pago
+            const byMethod = {};
+            s.pays.forEach(p => { const m = p.method || 'Sin método'; byMethod[m] = round2((byMethod[m] || 0) + p.amount); });
+            const sub = Object.keys(byMethod).sort().map(m =>
+                '<div class="pay-row" style="border-bottom:none;padding:3px 0"><span class="pay-main">' + esc(m) + '</span><span class="pay-amt">' + moneyShort(byMethod[m]) + '</span></div>').join('');
+            $('sales-pays-list').innerHTML = rows +
+                '<div class="payments-title" style="margin:12px 0 4px">Por método de pago</div>' + sub +
+                '<div class="pay-row" style="border-bottom:none;border-top:1px solid rgba(255,255,255,0.1);margin-top:4px"><span class="pay-main"><b>Total cobrado</b></span><span class="pay-amt">' + moneyShort(s.collected) + '</span></div>';
+        }
+
         function exportSalesCSV() {
             const s = computeSales();
             const per = $('sales-month').value;
             const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
             const rows = [['Fecha de entrega', 'Cliente', 'Artículo', 'Total vendido (MXN)'].map(q).join(',')];
             s.sold.forEach(x => rows.push([q(x.date), q(x.name), q(x.item), x.total.toFixed(2)].join(',')));
+            rows.push('');
+            rows.push([q('Fecha del abono'), q('Cliente'), q('Artículo'), q('Método'), q('Nota'), q('Monto (MXN)')].join(','));
+            s.pays.forEach(p => rows.push([q(p.date), q(p.name), q(p.item), q(p.method), q(p.note), p.amount.toFixed(2)].join(',')));
             rows.push('');
             rows.push([q('TOTAL VENDIDO'), '', '', s.soldTotal.toFixed(2)].join(','));
             rows.push([q('COBRADO EN EL PERIODO'), '', '', s.collected.toFixed(2)].join(','));
