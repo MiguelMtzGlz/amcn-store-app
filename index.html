@@ -146,6 +146,8 @@
             color: #111111;
         }
         .btn-panel.secondary { background: transparent; border: 1px solid var(--gold-primary); color: var(--gold-primary); }
+        .collapse-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+        .collapse-sign { flex: 0 0 auto; width: 30px; height: 30px; border: 1px solid rgba(229,203,135,0.4); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 20px; line-height: 1; color: var(--gold-primary); font-family: 'Montserrat', sans-serif; }
         .subtabs { display: flex; gap: 6px; background: #151515; border: 1px solid var(--border-gold); border-radius: 8px; padding: 4px; }
         .subtab {
             flex: 1; background: transparent; border: none; color: #8c8c8c;
@@ -553,9 +555,9 @@
             </div>
             <p class="help-text" id="sales-total-detail" style="text-align:center"></p>
             <p class="help-text"><b>Vendido:</b> apartados ya entregados en el periodo. <b>Cobrado:</b> abonos recibidos en el periodo. <b>Por cobrar:</b> saldo pendiente de apartados activos (hoy).</p>
-            <h4 class="history-list-title" id="sales-count">Entregados</h4>
+            <h4 class="history-list-title collapse-head" id="sales-count" role="button">Entregados</h4>
             <div id="sales-list"></div>
-            <h4 class="history-list-title" id="sales-pays-title">Abonos recibidos</h4>
+            <h4 class="history-list-title collapse-head" id="sales-pays-title" role="button">Abonos recibidos</h4>
             <div id="sales-pays-list"></div>
             <button class="btn-panel secondary" id="btn-sales-csv">Descargar ventas (Excel / CSV)</button>
         </div>
@@ -1459,6 +1461,17 @@
         /* =========================================================
            Ventas
         ========================================================= */
+        // Secciones plegables: null = automático (abiertas si hay 5 o menos), true/false = lo que eligió la persona
+        const salesOpen = { sold: null, pays: null };
+        function setSectionHead(id, key, label, count, amountText) {
+            const open = salesOpen[key] === null ? count <= 5 : salesOpen[key];
+            const h = $(id);
+            h.dataset.sec = key;
+            h.dataset.open = open ? '1' : '0';
+            h.setAttribute('aria-expanded', open ? 'true' : 'false');
+            h.innerHTML = '<span>' + esc(label) + (amountText ? ' · ' + esc(amountText) : '') + '</span><span class="collapse-sign">' + (open ? '−' : '+') + '</span>';
+            return open;
+        }
         function monthOf(iso) { return (iso || '').slice(0, 7); }
         function monthLabel(ym) {
             const m = /^(\d{4})-(\d{2})$/.exec(ym);
@@ -1525,15 +1538,17 @@
             renderPaysBreakdown(s);
             $('sales-total').textContent = moneyShort(s.grand);
             $('sales-total-detail').textContent = 'Vendido ' + moneyShort(s.soldTotal) + ' + abonado en apartados activos ' + moneyShort(s.activePaid) + ' + por cobrar ' + moneyShort(s.owed);
-            $('sales-count').textContent = s.sold.length + ' entregado' + (s.sold.length === 1 ? '' : 's');
+            const soldOpen = setSectionHead('sales-count', 'sold', s.sold.length + ' entregado' + (s.sold.length === 1 ? '' : 's'), s.sold.length, moneyShort(s.soldTotal));
             $('sales-list').innerHTML = s.sold.length
                 ? s.sold.map(x => '<div class="pay-row"><span class="pay-main">' + esc(shortDate(x.date) || '—') + ' · ' + esc(x.name) + ' · ' + esc(x.item) + '</span><span class="pay-amt">' + moneyShort(x.total) + '</span></div>').join('') +
                   '<div class="pay-row" style="border-bottom:none"><span class="pay-main"><b>Total vendido</b></span><span class="pay-amt">' + moneyShort(s.soldTotal) + '</span></div>'
                 : '<p class="help-text" style="text-align:center;padding:10px">No hay entregas en este periodo.</p>';
+            $('sales-list').style.display = soldOpen ? 'block' : 'none';
         }
 
         function renderPaysBreakdown(s) {
-            $('sales-pays-title').textContent = s.pays.length + ' abono' + (s.pays.length === 1 ? '' : 's') + ' recibido' + (s.pays.length === 1 ? '' : 's');
+            const paysOpen = setSectionHead('sales-pays-title', 'pays', s.pays.length + ' abono' + (s.pays.length === 1 ? '' : 's') + ' recibido' + (s.pays.length === 1 ? '' : 's'), s.pays.length, moneyShort(s.collected));
+            $('sales-pays-list').style.display = paysOpen ? 'block' : 'none';
             if (!s.pays.length) {
                 $('sales-pays-list').innerHTML = '<p class="help-text" style="text-align:center;padding:10px">No hay abonos en este periodo.</p>';
                 return;
@@ -1674,6 +1689,12 @@
             ['panel-sales', 'panel-server', 'panel-backup'].forEach(id => { $(id).style.display = id === b.dataset.panel ? 'flex' : 'none'; });
             if (b.dataset.panel === 'panel-sales') renderSales();
         });
+        document.querySelectorAll('.collapse-head').forEach(h => h.addEventListener('click', () => {
+            const k = h.dataset.sec;
+            if (!k) return;
+            salesOpen[k] = h.dataset.open !== '1';
+            renderSales();
+        }));
         $('sales-month').addEventListener('change', renderSales);
         $('btn-sales-csv').addEventListener('click', exportSalesCSV);
         $('btn-export').addEventListener('click', exportBackup);
